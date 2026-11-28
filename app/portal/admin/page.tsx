@@ -20,6 +20,9 @@ import PortalShell, { usePortalSection, NavGroup } from '@/components/PortalShel
 import ProfileOptionsAdmin, { StudentChoicesModal } from '@/components/ProfileOptions';
 import StudentTypes, { BulkTypeModal } from '@/components/StudentTypes';
 import StudentCharges from '@/components/StudentCharges';
+import VoteheadSplit from '@/components/VoteheadSplit';
+import PaymentDate, { todayStr } from '@/components/PaymentDate';
+import { OwedBreakdown, AssignedNote } from '@/components/FeeBits';
 import { LetterheadPanel, DocExtras, PreviewButton, DocStyle } from '@/components/DocumentDesign';
 import IdCardDesign from '@/components/IdCardDesign';
 import StudentImportModal from '@/components/StudentImportModal';
@@ -109,6 +112,7 @@ export default function AdminDashboard() {
   const [terms, setTerms] = useState<any[]>([]);
   const [termForm, setTermForm] = useState({ name: '', start_date: '', end_date: '', academic_year: '', intake: '', term_cost: '', is_active: true });
   const [editingTerm, setEditingTerm] = useState<any>(null);
+  const [splitTerm, setSplitTerm] = useState<any>(null);
   const [savingTerm, setSavingTerm] = useState(false);
   const [progressionForm, setProgressionForm] = useState({ student_id: '', new_term_id: '', new_level: '', new_intake: '', new_year: '', notes: '' });
   const [lookupStudentId, setLookupStudentId] = useState('');
@@ -1142,6 +1146,7 @@ export default function AdminDashboard() {
         )}
 
         {/* ── TERMS ── */}
+        {splitTerm && <VoteheadSplit term={splitTerm} onClose={() => setSplitTerm(null)} />}
         {tab === 'terms' && (
           <div className="grid lg:grid-cols-2 gap-8">
             {/* Create/Edit Term */}
@@ -1267,7 +1272,8 @@ export default function AdminDashboard() {
                           KES {t.term_cost?.toLocaleString()} • {t._count?.students || 0} students • {t._count?.student_balances || 0} balances
                         </div>
                       </div>
-                      <div className="flex gap-2 ml-4">
+                      <div className="flex flex-wrap justify-end gap-2 ml-4">
+                        <button onClick={() => setSplitTerm(t)} className="px-3 py-1 rounded-lg bg-brand/10 text-brand text-sm hover:bg-brand hover:text-cream transition" title="How the term fee is divided, for Allocate Funds">Voteheads</button>
                         <button
                           onClick={() => handleTermToggleActive(t.id, t.is_active)}
                           className={`px-3 py-1 rounded-lg text-sm transition ${t.is_active ? 'bg-orange-100 text-orange-800 hover:bg-orange-200' : 'bg-green-100 text-green-800 hover:bg-green-200'}`}
@@ -2309,7 +2315,8 @@ export default function AdminDashboard() {
 }
 
 function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
-  const isAdmin = useAuth().user?.role === 'ADMIN';
+  const role = useAuth().user?.role;
+  const isAdmin = role === 'ADMIN';
   const [students, setStudents] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -2366,6 +2373,12 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
   const [feesStudent, setFeesStudent] = useState<any>(null);
   const [assignedTerms, setAssignedTerms] = useState<any[]>([]);
   const [movingTermId, setMovingTermId] = useState<string | null>(null);
+  // the date and note recorded with a term allocation or a bulk payment
+  const [allocDate, setAllocDate] = useState(todayStr());
+  const [allocNote, setAllocNote] = useState('');
+  const [moveNote, setMoveNote] = useState('');
+  const [bulkPayDate, setBulkPayDate] = useState(todayStr());
+  const [bulkPayNote, setBulkPayNote] = useState('');
   const [moveToTermId, setMoveToTermId] = useState('');
   const [historyStudent, setHistoryStudent] = useState<any>(null);
   const [choicesStudent, setChoicesStudent] = useState<any>(null);
@@ -2502,7 +2515,7 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
 
   const handleMoveAssignedTerm = async (a: any) => {
     try {
-      await feeCorrectionsApi.reassignTerm(selectedStudent.id, a.term.id, moveToTermId);
+      await feeCorrectionsApi.reassignTerm(selectedStudent.id, a.term.id, moveToTermId, moveNote.trim() || undefined);
       toast.success('Moved to the correct term. Fees were recalculated.');
       setMovingTermId(null);
       await loadAssignedTerms(selectedStudent.id);
@@ -2530,6 +2543,10 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
     });
   };
 
+  useEffect(() => { setAllocDate(todayStr()); setAllocNote(''); }, [showTermAssignModal, showBulkTermModal]);
+  useEffect(() => { setBulkPayDate(todayStr()); setBulkPayNote(''); }, [showBulkPaymentModal]);
+  const allocation = () => ({ assigned_on: allocDate || undefined, notes: allocNote.trim() || undefined });
+
   const handleAssignTerm = async () => {
     if (!selectedTermId) {
       toast.warning('Please select a term');
@@ -2537,7 +2554,7 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
     }
     setAssigningTerm(true);
     try {
-      await api.post(`/students/${selectedStudent.id}/term/${selectedTermId}`);
+      await api.post(`/students/${selectedStudent.id}/term/${selectedTermId}`, allocation());
       toast.success('Term assigned successfully!');
       setShowTermAssignModal(false);
       setSelectedTermId('');
@@ -2557,8 +2574,8 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
     setBulkTermBusy(true);
     try {
       const r = bulkTermMode === 'move'
-        ? await api.post('/students/bulk-reassign-term', { studentIds: selectedStudentIds, fromTermId: bulkTermId, toTermId: bulkMoveToTermId })
-        : await api.post('/students/bulk-remove-term', { studentIds: selectedStudentIds, termId: bulkTermId });
+        ? await api.post('/students/bulk-reassign-term', { studentIds: selectedStudentIds, fromTermId: bulkTermId, toTermId: bulkMoveToTermId, ...allocation() })
+        : await api.post('/students/bulk-remove-term', { studentIds: selectedStudentIds, termId: bulkTermId, reason: allocNote.trim() || undefined });
       setBulkTermResult({ ...r.data, mode: bulkTermMode });
       await refreshStudents();
     } catch (err: any) {
@@ -2589,7 +2606,7 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
     }
     setAssigningBulkTerm(true);
     try {
-      const r = await api.post('/students/bulk-assign-term', { studentIds: selectedStudentIds, termId: bulkTermId });
+      const r = await api.post('/students/bulk-assign-term', { studentIds: selectedStudentIds, termId: bulkTermId, ...allocation() });
       toast.success(`Bulk assignment completed: ${r.data.summary.successful} successful, ${r.data.summary.failed} failed`);
       if (r.data.errors.length > 0) {
         console.error('Bulk assignment errors:', r.data.errors);
@@ -2629,7 +2646,8 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
         termId: bulkPaymentTermId,
         amount: parseFloat(bulkPaymentAmount),
         fee_type_id: bulkPaymentFeeTypeId,
-        notes: 'Bulk payment',
+        paid_at: bulkPayDate || undefined,
+        notes: bulkPayNote.trim() || 'Bulk payment',
       }));
       const r = await api.post('/fees/bulk-record-payment', { payments });
       toast.success(`Bulk payment completed: ${r.data.summary.successful} successful, ${r.data.summary.failed} failed`);
@@ -2647,6 +2665,9 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
       setRecordingBulkPayment(false);
     }
   };
+
+  // The email the student signs in with; linked admissions share one
+  const signInEmail = (student: any): string => student?.primary_student?.user?.email || student?.user?.email || '';
 
   const handleEditStudent = (student: any) => {
     setSelectedStudent(student);
@@ -2672,6 +2693,7 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
       has_disability: !!student.application?.has_disability,
       disability: student.application?.disability || '',
       // Contact
+      email: signInEmail(student),
       phone: student.application?.phone || '',
       address: student.application?.address || '',
       id_number: student.application?.id_number || '',
@@ -2704,8 +2726,12 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
         });
       }
 
-      // Update the student profile data
-      await studentsApi.update(selectedStudent.id, editForm);
+      // Update the student profile data. The email is only sent when it was changed.
+      const { email, ...details } = editForm;
+      const newEmail = String(email || '').trim().toLowerCase();
+      const emailChanged = (isAdmin || role === 'REGISTRAR') && newEmail !== signInEmail(selectedStudent).toLowerCase();
+      await studentsApi.update(selectedStudent.id, emailChanged ? { ...details, email: newEmail } : details);
+      if (emailChanged) toast.info(`${selectedStudent.admission_no} now signs in with ${newEmail}. The password is unchanged.`, { duration: 8000 });
 
       // Upload documents if any files are selected
       const formData = new FormData();
@@ -3085,7 +3111,7 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
                     <input type="text" value={editForm.admission_no || ''} onChange={e => setEditForm({ ...editForm, admission_no: e.target.value })}
                       className="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50 focus:outline-none focus:border-brand text-sm font-mono"
                       placeholder="e.g. CEE/017/2023" />
-                    <p className="text-xs text-amber-700 mt-1">⚠ Changing this affects the student&apos;s login email. Update their email separately if needed.</p>
+                    <p className="text-xs text-amber-700 mt-1">⚠ The student can sign in with this number. If their email should change too, edit it under Contact Information.</p>
                   </div>
                   {/* Course */}
                   <div className="sm:col-span-2">
@@ -3211,6 +3237,18 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
               <div>
                 <h3 className="font-semibold text-brand-dark mb-3 border-b border-stone/10 pb-2">Contact Information</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="sm:col-span-2">
+                    <label className="block text-sm font-medium text-brand-dark mb-1">Email</label>
+                    <input type="email" required value={editForm.email || ''} onChange={e => setEditForm({ ...editForm, email: e.target.value })} autoComplete="off"
+                      className="w-full px-3 py-2.5 rounded-xl border border-stone/25 focus:outline-none focus:border-brand text-sm" />
+                    <p className="text-xs text-stone mt-1">
+                      The student signs in with this email (or their admission number). Changing it does not change the password.
+                      {(selectedStudent.primary_student || selectedStudent.linked_admissions?.length > 0) && ' Their linked admissions share this sign-in.'}
+                    </p>
+                    {String(editForm.email || '').trim().toLowerCase() !== signInEmail(selectedStudent).toLowerCase() && (
+                      <p className="text-xs text-amber-700 mt-1">Will change from {signInEmail(selectedStudent)} when you save.</p>
+                    )}
+                  </div>
                   <div>
                     <label className="block text-sm font-medium text-brand-dark mb-1">Phone</label>
                     <input type="text" value={editForm.phone} onChange={e => setEditForm({ ...editForm, phone: e.target.value })}
@@ -3448,10 +3486,10 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
                   {assignedTerms.map((a: any) => (
                     <div key={a.term.id} className="border border-stone/15 rounded-xl p-3">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="text-xs text-brand-dark font-medium">{termLabel(a.term)}</div>
+                        <div className="text-xs text-brand-dark font-medium">{termLabel(a.term)}<div className="font-normal"><AssignedNote balance={a} /></div></div>
                         {movingTermId !== a.term.id && (
                           <div className="flex gap-3 text-xs shrink-0">
-                            <button onClick={() => { setMovingTermId(a.term.id); setMoveToTermId(''); }} className="text-brand hover:underline font-medium">Wrong term? Move</button>
+                            <button onClick={() => { setMovingTermId(a.term.id); setMoveToTermId(''); setMoveNote(''); }} className="text-brand hover:underline font-medium">Wrong term? Move</button>
                             <button onClick={() => handleRemoveAssignedTerm(a)} className="text-red-600 hover:underline font-medium">Remove</button>
                           </div>
                         )}
@@ -3462,6 +3500,7 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
                             <option value="">Move to the correct term…</option>
                             {terms.filter((t: any) => !assignedTerms.some((x: any) => x.term.id === t.id)).map((t: any) => <option key={t.id} value={t.id}>{termLabel(t)}</option>)}
                           </select>
+                          <input value={moveNote} onChange={e => setMoveNote(e.target.value)} maxLength={300} placeholder="Note: why it is being moved (optional)" className="w-full px-3 py-2 rounded-lg border border-stone/25 text-xs focus:outline-none focus:border-brand" />
                           <div className="flex gap-2">
                             <button onClick={() => handleMoveAssignedTerm(a)} disabled={!moveToTermId} className="flex-1 py-1.5 rounded-lg bg-brand text-cream text-xs font-semibold disabled:opacity-50">Move</button>
                             <button onClick={() => setMovingTermId(null)} className="px-3 py-1.5 rounded-lg border border-stone/25 text-xs text-stone">Cancel</button>
@@ -3489,6 +3528,7 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
                 </select>
                 <TermInfo term={terms.find((t: any) => t.id === selectedTermId)} />
               </div>
+              <AllocationFields date={allocDate} setDate={setAllocDate} note={allocNote} setNote={setAllocNote} />
               <button
                 onClick={handleAssignTerm}
                 disabled={assigningTerm}
@@ -3582,6 +3622,8 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
                     </p>
                   )}
 
+                  <AllocationFields date={allocDate} setDate={setAllocDate} note={allocNote} setNote={setAllocNote} noteOnly={bulkTermMode === 'remove'} />
+
                   {bulkTermMode === 'assign' ? (
                     <button
                       onClick={handleBulkAssignTerm}
@@ -3656,6 +3698,11 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
                   className="w-full px-3 py-2.5 rounded-xl border border-stone/25 focus:outline-none focus:border-brand text-sm"
                 />
               </div>
+              <PaymentDate value={bulkPayDate} onChange={setBulkPayDate} />
+              <div>
+                <label className="block text-sm font-medium text-brand-dark mb-1">Notes</label>
+                <input value={bulkPayNote} onChange={e => setBulkPayNote(e.target.value)} maxLength={300} placeholder="e.g. HELB batch, bank slip number" className="w-full px-3 py-2.5 rounded-xl border border-stone/25 focus:outline-none focus:border-brand text-sm" />
+              </div>
               <button
                 onClick={handleBulkRecordPayment}
                 disabled={recordingBulkPayment}
@@ -3673,6 +3720,19 @@ function StudentsTab({ feeTypes }: { feeTypes: any[] }) {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// Date and note recorded when students are put in, moved between, or removed from a term
+function AllocationFields({ date, setDate, note, setNote, noteOnly = false }: { date: string; setDate: (v: string) => void; note: string; setNote: (v: string) => void; noteOnly?: boolean }) {
+  return (
+    <div className="space-y-3">
+      {!noteOnly && <PaymentDate value={date} onChange={setDate} label="Date of allocation" />}
+      <div>
+        <label className="block text-sm font-medium text-brand-dark mb-1">Notes <span className="font-normal text-stone">(optional)</span></label>
+        <textarea value={note} onChange={e => setNote(e.target.value)} maxLength={300} rows={2} placeholder={noteOnly ? 'Why the term is being removed' : 'e.g. Reported late; allocation approved by the registrar. Finance sees this.'} className="w-full px-3 py-2 rounded-xl border border-stone/25 focus:outline-none focus:border-brand text-sm" />
+      </div>
     </div>
   );
 }
@@ -3750,11 +3810,12 @@ function BillingTab() {
           </div>
           <div className="bg-white rounded-2xl p-5 border border-stone/10 shadow-sm">
             <div className="text-sm text-stone mb-1">Total Paid</div>
-            <div className="text-2xl font-bold text-green-600">KES {summary.totalPaid?.toLocaleString() || 0}</div>
+            <div className="text-2xl font-bold text-green-600">KES {Math.round(summary.totalPaid || 0).toLocaleString()}</div>
           </div>
           <div className="bg-white rounded-2xl p-5 border border-stone/10 shadow-sm">
-            <div className="text-sm text-stone mb-1">Outstanding Balance</div>
-            <div className="text-2xl font-bold text-red-600">KES {summary.totalBalance?.toLocaleString() || 0}</div>
+            <div className="text-sm text-stone mb-1">Outstanding</div>
+            <div className="text-2xl font-bold text-red-600">KES {Math.round(summary.totalBalance || 0).toLocaleString()}</div>
+            <OwedBreakdown summary={summary} />
           </div>
           <div className="bg-white rounded-2xl p-5 border border-stone/10 shadow-sm">
             <div className="text-sm text-stone mb-1">Collection Rate</div>
@@ -3826,7 +3887,7 @@ function BillingTab() {
                       <div className="text-xs text-stone">{b.student.course.name}</div>
                     </td>
                     <td className="px-4 py-3 text-stone">{b.student.admission_no}</td>
-                    <td className="px-4 py-3 text-stone">{b.term.name}</td>
+                    <td className="px-4 py-3 text-stone">{b.term.name}<AssignedNote balance={b} /></td>
                     <td className="px-4 py-3 text-right font-medium">KES {b.total_fees?.toLocaleString()}</td>
                     <td className="px-4 py-3 text-right text-stone" title="Balance brought forward from earlier terms">{b.previous_balance_carryover ? `KES ${b.previous_balance_carryover.toLocaleString()}` : '—'}</td>
                     <td className="px-4 py-3 text-right text-green-600">KES {b.amount_paid?.toLocaleString()}</td>

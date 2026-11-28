@@ -535,15 +535,15 @@ export default function FinanceAnalytics({ canApplyFixes = false, refreshKey = 0
               <div className="bg-white rounded-2xl border border-stone/10 shadow-sm p-6 lg:row-span-1">
                 <div className="text-sm text-stone">Outstanding</div>
                 <div className="font-display font-semibold text-brand-dark leading-none mt-2 whitespace-nowrap" style={{ fontSize: 'clamp(2rem, 4.2vw, 3rem)' }}>
-                  <span className="text-lg font-medium text-stone mr-2 align-baseline">KES</span>{Math.round(s.outstanding).toLocaleString()}
+                  <span className="text-lg font-medium text-stone mr-2 align-baseline">KES</span>{Math.round(s.net_outstanding ?? s.outstanding).toLocaleString()}
                 </div>
                 <div className="text-sm text-stone mt-3">
-                  owed by <strong className="text-brand-dark">{owingStudents.toLocaleString()}</strong> student{owingStudents === 1 ? '' : 's'}
-                  {owingStudents > 0 && <> · average <strong className="text-brand-dark">{kes(s.average_owing)}</strong></>}
+                  <strong className="text-brand-dark">{owingStudents.toLocaleString()}</strong> student{owingStudents === 1 ? '' : 's'} owe <strong className="text-brand-dark">{kes(s.outstanding)}</strong>
+                  {s.credit > 0 && <>, less <strong className="text-brand-dark">{kes(s.credit)}</strong> overpaid by {s.counts.in_credit.toLocaleString()}</>}
+                  {owingStudents > 0 && <> · average owed <strong className="text-brand-dark">{kes(s.average_owing)}</strong></>}
                 </div>
                 <div className="text-xs text-stone mt-1.5">
-                  {termScoped ? 'Fees for this term plus what was brought into it, minus payments.' : 'Billed plus any opening balance, minus payments.'}
-                  {s.credit > 0 && ` Overpayments (${kes(s.credit)}) are not netted off.`}
+                  {termScoped ? 'Fees for this term plus what was brought into it, minus payments.' : 'Billed plus any opening balance, minus payments.'} The same figure as on Billing and in the reports.
                 </div>
               </div>
               <div className="lg:col-span-2 grid gap-4 sm:grid-cols-3">

@@ -19,6 +19,7 @@ const nameOf = (s: any) => `${s?.application?.surname || ''} ${s?.application?.o
 
 export default function BulkPayments({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const [date, setDate] = useState(todayStr());
+  const [note, setNote] = useState('');
   const [feeTypeId, setFeeTypeId] = useState('');
   const [feeTypes, setFeeTypes] = useState<any[]>([]);
   const [rows, setRows] = useState<any[]>([blank(), blank(), blank()]);
@@ -56,7 +57,7 @@ export default function BulkPayments({ onClose, onDone }: { onClose: () => void;
     try {
       const r = await feesApi.bulkRecord({
         paid_at: date, fee_type_id: feeTypeId || undefined, allow_duplicates: allowDuplicates,
-        payments: list.map(x => ({ studentId: x.student.id, termId: x.termId, amount: parseFloat(x.amount), reference: x.reference || undefined })),
+        payments: list.map(x => ({ studentId: x.student.id, termId: x.termId, amount: parseFloat(x.amount), reference: x.reference || undefined, notes: note.trim() || undefined })),
       });
       setResult((prev: any) => allowDuplicates && prev ? { ...r.data, results: [...prev.results, ...r.data.results], errors: [...prev.errors, ...r.data.errors], held: [], summary: { ...r.data.summary, successful: prev.summary.successful + r.data.summary.successful, amount: prev.summary.amount + r.data.summary.amount, failed: prev.summary.failed + r.data.summary.failed, held: 0 } } : r.data);
       onDone();
@@ -110,7 +111,7 @@ export default function BulkPayments({ onClose, onDone }: { onClose: () => void;
           </div>
         ) : (
           <>
-            <p className="text-sm text-stone mb-4">One date for the whole batch (backdating is allowed), then a row for each student. Each payment is recorded on its own, and one that cannot be recorded does not stop the rest.</p>
+            <p className="text-sm text-stone mb-4">One date and note for the whole batch (backdating is allowed), then a row for each student. Each payment is recorded on its own, and one that cannot be recorded does not stop the rest.</p>
             <div className="grid sm:grid-cols-3 gap-4 mb-5">
               <PaymentDate value={date} onChange={setDate} />
               <div>
@@ -119,6 +120,10 @@ export default function BulkPayments({ onClose, onDone }: { onClose: () => void;
                   <option value="">Not allocated yet</option>
                   {feeTypes.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
                 </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-brand-dark mb-1">Notes <span className="font-normal text-stone">(optional, saved on each payment)</span></label>
+                <input value={note} onChange={e => setNote(e.target.value)} maxLength={300} placeholder="e.g. HELB batch, bank slip number" className={inputCls} />
               </div>
             </div>
 

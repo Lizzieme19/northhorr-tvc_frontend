@@ -1,6 +1,8 @@
 'use client';
 import StudentTypes from '@/components/StudentTypes';
 import StudentCharges from '@/components/StudentCharges';
+import AllocateFunds from '@/components/AllocateFunds';
+import VoteheadSplit from '@/components/VoteheadSplit';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
@@ -21,6 +23,7 @@ import { FilterPanel, FilterSelect, FilterSearch } from '@/components/ListFilter
 import { useDebounced } from '@/lib/hooks';
 import { toast } from 'sonner';
 import PortalShell from '@/components/PortalShell';
+import { OwedBreakdown, AssignedNote } from '@/components/FeeBits';
 
 type TabId = 'overview' | 'students' | 'billing' | 'fee-structure' | 'student-charges' | 'student-types' | 'reports';
 const TABS: { id: TabId; label: string; icon: string; hint: string }[] = [
@@ -35,12 +38,13 @@ const TABS: { id: TabId; label: string; icon: string; hint: string }[] = [
 
 // Read-only reference: what each term costs and how each fee type is billed
 function FeeStructure({ terms, feeTypes }: { terms: any[]; feeTypes: any[] }) {
+  const [splitting, setSplitting] = useState<any>(null);
   const sorted = [...terms].sort((a, b) => new Date(b.start_date).getTime() - new Date(a.start_date).getTime());
   const STATE_STYLE: Record<string, string> = { 'In session': 'bg-green-100 text-green-800', Upcoming: 'bg-blue-100 text-blue-800', Ended: 'bg-stone/15 text-stone' };
   return (
     <div className="space-y-8">
       <p className="text-sm text-stone bg-white rounded-2xl border border-stone/10 px-5 py-3">
-        This is for reference. Term fees and fee types are changed by an Admin, and a change to a term fee updates every student billed for that term.
+        Term fees and fee types are changed by an Admin, and a change to a term fee updates every student billed for that term. Use <strong>Voteheads</strong> to say how each term fee is divided; Allocate Funds follows it.
       </p>
 
       <section>
@@ -48,7 +52,7 @@ function FeeStructure({ terms, feeTypes }: { terms: any[]; feeTypes: any[] }) {
         <div className="bg-white rounded-2xl border border-stone/10 shadow-sm overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-cream-deep text-stone text-xs uppercase tracking-wider">
-              <tr><th className="px-4 py-3 text-left">Term</th><th className="px-4 py-3 text-left">Dates</th><th className="px-4 py-3 text-left">Intake</th><th className="px-4 py-3 text-right">Term fee</th><th className="px-4 py-3 text-right">Students billed</th><th className="px-4 py-3 text-left">State</th></tr>
+              <tr><th className="px-4 py-3 text-left">Term</th><th className="px-4 py-3 text-left">Dates</th><th className="px-4 py-3 text-left">Intake</th><th className="px-4 py-3 text-right">Term fee</th><th className="px-4 py-3 text-right">Students billed</th><th className="px-4 py-3 text-left">State</th><th className="px-4 py-3 text-left">Voteheads</th></tr>
             </thead>
             <tbody className="divide-y divide-stone/10">
               {sorted.map(t => {
@@ -61,14 +65,17 @@ function FeeStructure({ terms, feeTypes }: { terms: any[]; feeTypes: any[] }) {
                     <td className="px-4 py-3 text-right font-medium tabular-nums whitespace-nowrap">{termFee(t) || 'Not set'}</td>
                     <td className="px-4 py-3 text-right tabular-nums">{t._count?.student_balances ?? '—'}</td>
                     <td className="px-4 py-3">{st && <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATE_STYLE[st]}`}>{st}</span>}</td>
+                    <td className="px-4 py-3"><button onClick={() => setSplitting(t)} className="text-xs px-2.5 py-1 rounded-lg bg-brand/10 text-brand hover:bg-brand hover:text-cream transition">Voteheads</button></td>
                   </tr>
                 );
               })}
-              {sorted.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-stone">No terms yet.</td></tr>}
+              {sorted.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-stone">No terms yet.</td></tr>}
             </tbody>
           </table>
         </div>
       </section>
+
+      {splitting && <VoteheadSplit term={splitting} onClose={() => setSplitting(null)} />}
 
       <section>
         <h2 className="font-display text-xl text-brand-dark mb-3">Fee types</h2>
@@ -139,14 +146,8 @@ export default function FinanceDashboard() {
   const [studentTerms, setStudentTerms] = useState<any[]>([]);
   const [loadingStudentTerms, setLoadingStudentTerms] = useState(false);
 
-  // Allocate Funds modal state
-  const [allocatingStudent, setAllocatingStudent] = useState<any>(null);
-  const [allocatingTermId, setAllocatingTermId] = useState('');
-  const [allocationBreakdown, setAllocationBreakdown] = useState<any>(null);
-  const [loadingBreakdown, setLoadingBreakdown] = useState(false);
-  const [allocationInputs, setAllocationInputs] = useState<Record<string, string>>({});
-  const [submittingAllocation, setSubmittingAllocation] = useState(false);
-  const [allocationNotes, setAllocationNotes] = useState('');
+  // Allocate Funds modal
+  const [allocating, setAllocating] = useState<{ student: any; termId?: string } | null>(null);
 
   useEffect(() => {
     const read = () => {
@@ -255,85 +256,7 @@ export default function FinanceDashboard() {
   };
 
   // ── Allocate Funds modal ──
-  const openAllocateFunds = async (student: any, termId?: string) => {
-    setAllocatingStudent(student);
-    setAllocationInputs({});
-    setAllocationNotes('');
-
-    // Determine the term to allocate for
-    let resolvedTermId = termId;
-    if (!resolvedTermId && student.current_term_id) resolvedTermId = student.current_term_id;
-
-    if (!resolvedTermId) {
-      // try to pick first term that has unallocated funds by fetching summary
-      try {
-        const r = await api.get(`/fees/students/${student.id}/summary`);
-        const termsWithBalance = (r.data.termBreakdown || []).filter((b: any) => b.amount_paid > 0);
-        if (termsWithBalance.length > 0) resolvedTermId = termsWithBalance[0].term.id;
-      } catch {}
-    }
-
-    if (resolvedTermId) {
-      setAllocatingTermId(resolvedTermId);
-      await loadAllocationBreakdown(student.id, resolvedTermId);
-    } else {
-      setAllocatingTermId('');
-      setAllocationBreakdown(null);
-    }
-  };
-
-  const loadAllocationBreakdown = async (studentId: string, termId: string) => {
-    setLoadingBreakdown(true);
-    try {
-      const r = await api.get(`/fees/students/${studentId}/terms/${termId}/allocations`);
-      setAllocationBreakdown(r.data);
-      // Pre-fill zero values for all fee types
-      const inputs: Record<string, string> = {};
-      (r.data.feeTypeBreakdown || []).forEach((ft: any) => {
-        inputs[ft.fee_type.id] = '';
-      });
-      setAllocationInputs(inputs);
-    } catch (e: any) {
-      toast.error(e?.response?.data?.error || 'Failed to load allocation breakdown');
-      setAllocationBreakdown(null);
-    } finally {
-      setLoadingBreakdown(false);
-    }
-  };
-
-  const handleSubmitAllocation = async () => {
-    const allocations = Object.entries(allocationInputs)
-      .filter(([, v]) => v && parseFloat(v) > 0)
-      .map(([fee_type_id, amount]) => ({ fee_type_id, amount: parseFloat(amount) }));
-
-    if (allocations.length === 0) {
-      toast.warning('Please enter at least one allocation amount');
-      return;
-    }
-
-    const totalAllocating = allocations.reduce((sum, a) => sum + a.amount, 0);
-    const available = allocationBreakdown?.totalUnallocated || 0;
-
-    if (totalAllocating > available + 0.01) {
-      toast.error(`Cannot allocate KES ${totalAllocating.toLocaleString()}. Only KES ${available.toLocaleString()} available.`);
-      return;
-    }
-
-    setSubmittingAllocation(true);
-    try {
-      await api.post(`/fees/students/${allocatingStudent.id}/terms/${allocatingTermId}/allocate`, {
-        allocations,
-        notes: allocationNotes || undefined,
-      });
-      toast.success('Funds allocated successfully!');
-      await loadAllocationBreakdown(allocatingStudent.id, allocatingTermId);
-      await refreshStudents();
-    } catch (e: any) {
-      toast.error(e?.response?.data?.error || 'Failed to allocate funds');
-    } finally {
-      setSubmittingAllocation(false);
-    }
-  };
+  const openAllocateFunds = (student: any, termId?: string) => setAllocating({ student, termId: termId || student.current_term_id });
 
   const handleLoadBillingDashboard = async (pageToLoad = 1, size = billingPageSize) => {
     setLoadingBilling(true);
@@ -637,150 +560,9 @@ export default function FinanceDashboard() {
         )}
 
         {/* ── Allocate Funds Modal ── */}
-        {allocatingStudent && (
-          <div className="fixed inset-0 bg-brand-dark/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 py-6 overflow-y-auto">
-            <div className="bg-white rounded-3xl p-8 w-full max-w-lg shadow-2xl my-auto">
-              <h2 className="font-display text-xl text-brand-dark mb-1">Allocate Funds</h2>
-              <p className="text-sm text-stone mb-5">
-                {allocatingStudent.admission_no} — {allocatingStudent.application?.surname} {allocatingStudent.application?.other_names}
-              </p>
-
-              {/* Term selector */}
-              <div className="mb-4">
-                <label className="block text-sm font-semibold text-brand-dark mb-1.5">Term</label>
-                <select
-                  value={allocatingTermId}
-                  onChange={async e => {
-                    setAllocatingTermId(e.target.value);
-                    if (e.target.value) await loadAllocationBreakdown(allocatingStudent.id, e.target.value);
-                    else setAllocationBreakdown(null);
-                  }}
-                  className="w-full px-4 py-3 rounded-xl border border-stone/25 focus:outline-none focus:border-brand text-sm"
-                >
-                  <option value="">Select a term</option>
-                  {terms.map((t: any) => (
-                    <option key={t.id} value={t.id}>{termLabel(t)}</option>
-                  ))}
-                </select>
-                <TermInfo term={terms.find((t: any) => t.id === allocatingTermId)} />
-              </div>
-
-              {loadingBreakdown && <div className="text-center py-6 text-stone text-sm">Loading breakdown…</div>}
-
-              {allocationBreakdown && !loadingBreakdown && (
-                <>
-                  {/* Summary bar */}
-                  <div className="grid grid-cols-3 gap-3 mb-5">
-                    <div className="bg-cream-deep rounded-xl p-3 text-center">
-                      <div className="text-xs text-stone mb-1">Total Paid</div>
-                      <div className="font-bold text-brand-dark text-sm">KES {allocationBreakdown.totalPaid.toLocaleString()}</div>
-                    </div>
-                    <div className="bg-green-50 rounded-xl p-3 text-center">
-                      <div className="text-xs text-stone mb-1">Allocated</div>
-                      <div className="font-bold text-green-700 text-sm">KES {allocationBreakdown.totalAllocated.toLocaleString()}</div>
-                    </div>
-                    <div className="bg-amber-50 rounded-xl p-3 text-center">
-                      <div className="text-xs text-stone mb-1">Unallocated</div>
-                      <div className="font-bold text-amber-700 text-sm">KES {allocationBreakdown.totalUnallocated.toLocaleString()}</div>
-                    </div>
-                  </div>
-
-                  {/* Fee type breakdown */}
-                  <h3 className="font-semibold text-brand-dark mb-3 text-sm">Fee Type Allocation</h3>
-                  {allocationBreakdown.feeTypeBreakdown.length === 0 ? (
-                    <p className="text-stone text-sm text-center py-4">No applicable fee types configured</p>
-                  ) : (
-                    <div className="space-y-3 mb-4 max-h-60 overflow-y-auto pr-1">
-                      {allocationBreakdown.feeTypeBreakdown.map((ft: any) => (
-                        <div key={ft.fee_type.id} className="border border-stone/15 rounded-xl p-3">
-                          <div className="flex items-center justify-between mb-1">
-                            <div>
-                              <span className="font-medium text-sm text-brand-dark">{ft.fee_type.name}</span>
-                              <span className="text-xs text-stone ml-2">({ft.fee_type.code})</span>
-                            </div>
-                            {statusBadge(ft.status)}
-                          </div>
-                          <div className="flex items-center gap-3 text-xs text-stone mb-2">
-                            <span>Required: KES {ft.required_amount.toLocaleString()}</span>
-                            <span>•</span>
-                            <span className="text-green-700">Paid: KES {ft.amount_paid.toLocaleString()}</span>
-                            <span>•</span>
-                            <span className="text-red-600">Balance: KES {ft.balance.toLocaleString()}</span>
-                          </div>
-                          {ft.balance > 0 && (
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs text-stone whitespace-nowrap">Allocate KES:</span>
-                              <input
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                max={Math.min(ft.balance, allocationBreakdown.totalUnallocated)}
-                                value={allocationInputs[ft.fee_type.id] || ''}
-                                onChange={e => setAllocationInputs(prev => ({ ...prev, [ft.fee_type.id]: e.target.value }))}
-                                placeholder={`Max ${Math.min(ft.balance, allocationBreakdown.totalUnallocated).toLocaleString()}`}
-                                className="flex-1 px-3 py-1.5 rounded-lg border border-stone/25 focus:outline-none focus:border-brand text-sm"
-                              />
-                              <button
-                                onClick={() => setAllocationInputs(prev => ({
-                                  ...prev,
-                                  [ft.fee_type.id]: String(Math.min(ft.balance, allocationBreakdown.totalUnallocated))
-                                }))}
-                                className="text-xs px-2 py-1.5 rounded-lg bg-brand/10 text-brand hover:bg-brand hover:text-white transition"
-                              >
-                                Max
-                              </button>
-                            </div>
-                          )}
-                          {ft.balance <= 0 && <p className="text-xs text-green-600 mt-1">✓ Fully paid</p>}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Total being allocated preview */}
-                  <div className="flex items-center justify-between text-sm mb-3 bg-stone/5 rounded-xl px-4 py-2">
-                    <span className="text-stone">Total allocating:</span>
-                    <span className="font-bold text-brand-dark">
-                      KES {Object.values(allocationInputs).reduce((s, v) => s + (parseFloat(v as string) || 0), 0).toLocaleString()}
-                    </span>
-                  </div>
-
-                  {allocationBreakdown.totalUnallocated === 0 && (
-                    <div className="bg-green-50 border border-green-200 rounded-xl px-4 py-3 text-xs text-green-800 mb-3">
-                      ✅ All received payments have been fully allocated.
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="block text-sm font-semibold text-brand-dark mb-1.5">Allocation Notes (optional)</label>
-                    <input
-                      type="text"
-                      value={allocationNotes}
-                      onChange={e => setAllocationNotes(e.target.value)}
-                      placeholder="e.g. September term allocation"
-                      className="w-full px-4 py-2.5 rounded-xl border border-stone/25 focus:outline-none focus:border-brand text-sm"
-                    />
-                  </div>
-                </>
-              )}
-
-              <div className="mt-6 flex gap-3">
-                <button
-                  onClick={handleSubmitAllocation}
-                  disabled={submittingAllocation || !allocationBreakdown || allocationBreakdown.totalUnallocated === 0}
-                  className="flex-1 py-2.5 rounded-xl bg-purple-600 text-white font-semibold hover:bg-purple-700 transition disabled:opacity-50"
-                >
-                  {submittingAllocation ? 'Saving…' : 'Save Allocation'}
-                </button>
-                <button
-                  onClick={() => { setAllocatingStudent(null); setAllocationBreakdown(null); }}
-                  className="flex-1 py-2.5 rounded-xl border border-stone/25 text-brand font-semibold hover:bg-stone/5 transition"
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>
+        {allocating && (
+          <AllocateFunds student={allocating.student} initialTermId={allocating.termId} terms={terms} onClose={() => setAllocating(null)}
+            onDone={() => { refreshStudents(); if (billingData) handleLoadBillingDashboard(billingPage); }} />
         )}
 
         {/* ── Billing ── */}
@@ -877,12 +659,13 @@ export default function FinanceDashboard() {
                         <div className="font-display text-xl font-bold text-green-600">KES {Math.round(billingData.summary.totalPaid || 0).toLocaleString()}</div>
                       </div>
                       <div className="bg-cream-deep rounded-xl p-4 border border-stone/10">
-                        <div className="text-sm text-stone mb-1">Owing</div>
+                        <div className="text-sm text-stone mb-1">Outstanding</div>
                         <div className="font-display text-xl font-bold text-red-500">KES {Math.round(billingData.summary.totalBalance || 0).toLocaleString()}</div>
+                        <OwedBreakdown summary={billingData.summary} />
                       </div>
                     </div>
                     <p className="text-xs text-stone -mt-3">
-                      {billingTermId ? 'For one term, owing includes what was brought forward into it.' : 'Across terms, owing is billed minus paid, so debt brought forward is counted once.'}
+                      {billingTermId ? 'For one term, outstanding includes what was brought forward into it.' : 'Across terms, outstanding is billed minus paid, so debt brought forward is counted once.'}
                     </p>
                   </>
                 )}
@@ -913,7 +696,7 @@ export default function FinanceDashboard() {
                               <td className="px-4 py-3">
                                 <div className="font-medium text-brand-dark">{balance.student?.application?.surname} {balance.student?.application?.other_names}</div>
                               </td>
-                              <td className="px-4 py-3 text-stone">{balance.term?.name}</td>
+                              <td className="px-4 py-3 text-stone">{balance.term?.name}<AssignedNote balance={balance} /></td>
                               <td className="px-4 py-3">KES {balance.total_fees?.toLocaleString()}</td>
                               <td className="px-4 py-3 text-stone">{balance.previous_balance_carryover ? `KES ${balance.previous_balance_carryover.toLocaleString()}` : '—'}</td>
                               <td className="px-4 py-3 text-green-600">KES {balance.amount_paid?.toLocaleString()}</td>

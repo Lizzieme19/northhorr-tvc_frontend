@@ -1,4 +1,5 @@
 'use client';
+import { AssignedNote } from '@/components/FeeBits';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { feeCorrectionsApi, feeTypesApi, termsApi, studentsApi } from '@/lib/services';
@@ -233,6 +234,7 @@ export default function StudentFeesModal({
                       <div>
                         <div className="font-semibold text-brand-dark">{termLabel(b.term)}</div>
                         <div className="text-xs text-stone">Level {b.level}</div>
+                        <AssignedNote balance={b} />
                       </div>
                       <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLE[b.status] || 'bg-stone/15 text-stone'}`}>{b.status}</span>
                     </div>
