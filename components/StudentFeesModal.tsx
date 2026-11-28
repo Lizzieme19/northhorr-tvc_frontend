@@ -23,6 +23,7 @@ const STATUS_STYLE: Record<string, string> = {
 const ACTION_LABEL: Record<string, string> = {
   PAYMENT_EDITED: 'Payment corrected',
   PAYMENT_VOIDED: 'Payment voided',
+  PAYMENT_ALLOCATED: 'Payment allocated',
   TERM_REASSIGNED: 'Term changed',
   TERM_REMOVED: 'Term assignment removed',
   TERM_FEE_OVERRIDE_SET: 'Term fee set manually',
@@ -44,6 +45,7 @@ const describeChange = (h: any): string => {
       if ((o.notes || '') !== (n.notes || '')) bits.push('notes changed');
       return bits.join(', ') || 'details changed';
     }
+    case 'PAYMENT_ALLOCATED': return `${(n.voteheads || []).map((v: any) => `${v.name} ${money(v.amount)}`).join(', ')}${n.note ? ` · ${n.note}` : ''}`;
     case 'PAYMENT_VOIDED': return `${money(o.amount)} payment${o.reference_code ? ` (${o.reference_code})` : ''} removed`;
     case 'TERM_REASSIGNED': return `${o.term} → ${n.term}`;
     case 'TERM_REMOVED': return `${o.term} (fee was ${money(o.total_fees)})`;
