@@ -27,7 +27,8 @@ export default function DeptHeadDashboard() {
   const [selectedStudent, setSelectedStudent] = useState<any>(null);
   const [editForm, setEditForm] = useState<any>({});
   const [updating, setUpdating] = useState(false);
-  const [coursesList, setCoursesList] = useState<any[]>([]);
+  // undefined until known; null = this account is not set as the head of any department
+  const [myDepartment, setMyDepartment] = useState<{ id: string; name: string } | null | undefined>(undefined);
 
   useEffect(() => {
     if (!loading && (!user || user.role !== 'DEPT_HEAD')) router.replace('/login');
@@ -35,7 +36,9 @@ export default function DeptHeadDashboard() {
 
   // the count beside "Purchase requisitions" in the menu
   useEffect(() => {
-    if (user?.role === 'DEPT_HEAD') requisitionsApi.getAll({ limit: 200 }).then(r => setReqTotal(r.data?.requisitions?.length || 0)).catch(() => {});
+    if (user?.role !== 'DEPT_HEAD') return;
+    requisitionsApi.getAll({ limit: 200 }).then(r => setReqTotal(r.data?.requisitions?.length || 0)).catch(() => {});
+    api.get('/requisitions/options').then(r => setMyDepartment(r.data.department || null)).catch(() => {});
   }, [user]);
 
   useEffect(() => {
@@ -48,18 +51,12 @@ export default function DeptHeadDashboard() {
         .then(r => { setStudents(r.data.students); setStudentTotal(r.data.pagination.total); })
         .catch(() => {});
     }
-    // the course list for the student edit form
-    import('@/lib/services').then(({ coursesApi }) => {
-      coursesApi.getAll().then((r: any) => setCoursesList(r.data.courses || r.data || [])).catch(() => {});
-    });
   }, [page, tab]);
 
   const handleEditStudent = (student: any) => {
     setSelectedStudent(student);
     setEditForm({
-      // Academic — editable by dept-head
-      admission_no: student.admission_no || '',
-      course_id: student.course_id || '',
+      // Academic — editable by dept-head (admission number and course are the Admin's and Registrar's)
       level: student.level || '',
       status: student.status || '',
       // Contact
@@ -130,6 +127,12 @@ export default function DeptHeadDashboard() {
             <h2 className="font-display text-xl text-brand-dark mb-4">Change Password</h2>
             <ChangePassword />
             <button onClick={() => setShowPasswordChange(false)} className="mt-4 text-sm text-stone hover:text-brand transition">Cancel</button>
+          </div>
+        )}
+
+        {myDepartment === null && tab !== 'requisitions' && (
+          <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            Your account is not set as the head of a department, so there are no applications or students to show. Ask the Admin to set it.
           </div>
         )}
 
@@ -223,21 +226,10 @@ export default function DeptHeadDashboard() {
               <div>
                 <h3 className="font-semibold text-brand-dark mb-3 border-b border-stone/10 pb-2">Academic Information</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="sm:col-span-2">
-                    <label className="block text-sm font-medium text-brand-dark mb-1">Admission Number</label>
-                    <input type="text" value={editForm.admission_no || ''} onChange={e => setEditForm({ ...editForm, admission_no: e.target.value })}
-                      className="w-full px-3 py-2.5 rounded-xl border border-amber-300 bg-amber-50 focus:outline-none focus:border-brand text-sm font-mono"
-                      placeholder="e.g. CSW/001/2025M" />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-sm font-medium text-brand-dark mb-1">Course</label>
-                    <select value={editForm.course_id || ''} onChange={e => setEditForm({ ...editForm, course_id: e.target.value })}
-                      className="w-full px-3 py-2.5 rounded-xl border border-stone/25 focus:outline-none focus:border-brand text-sm">
-                      <option value="">Select Course...</option>
-                      {coursesList.map((c: any) => (
-                        <option key={c.id} value={c.id}>{c.name} ({c.shortcode})</option>
-                      ))}
-                    </select>
+                  <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-4 rounded-xl border border-stone/15 bg-stone/5 px-4 py-3">
+                    <div><div className="text-xs text-stone">Admission number</div><div className="font-mono text-sm text-brand-dark">{selectedStudent.admission_no}</div></div>
+                    <div className="sm:col-span-2"><div className="text-xs text-stone">Course</div><div className="text-sm text-brand-dark">{selectedStudent.course?.name || '—'}</div></div>
+                    <p className="sm:col-span-3 text-xs text-stone">Only the Admin or Registrar can change these.</p>
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-brand-dark mb-1">Level</label>
