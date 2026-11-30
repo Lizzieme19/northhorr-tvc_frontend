@@ -4009,7 +4009,7 @@ function RequisitionsTab() {
                 requisitions.map((r: any) => (
                   <tr key={r.id} className="border-t border-stone/10 hover:bg-stone/5">
                     <td className="px-4 py-3 font-medium text-brand-dark">{r.requisition_no}</td>
-                    <td className="px-4 py-3">{r.department?.name || 'N/A'}</td>
+                    <td className="px-4 py-3">{r.department?.name || r.unit_name || 'N/A'}</td>
                     <td className="px-4 py-3">{r.items?.length || 0} items</td>
                     <td className="px-4 py-3 text-right">KES {r.total_amount?.toLocaleString() || 0}</td>
                     <td className="px-4 py-3">
@@ -4083,7 +4083,7 @@ function RequisitionsTab() {
                 </div>
                 <div>
                   <div className="text-sm text-stone mb-1">Department</div>
-                  <div className="font-semibold text-brand-dark">{selectedRequisition.department?.name || 'N/A'}</div>
+                  <div className="font-semibold text-brand-dark">{selectedRequisition.department?.name || selectedRequisition.unit_name || 'N/A'}</div>
                 </div>
                 <div>
                   <div className="text-sm text-stone mb-1">Requested By</div>

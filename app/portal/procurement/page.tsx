@@ -3,9 +3,10 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth';
 import RfqBuilder from '@/components/RfqBuilder';
+import { RequisitionDialog, RequisitionCard, DraftActions } from '@/components/Requisitions';
 import { suppliersApi, requisitionsApi, rfqsApi, lposApi, grnsApi, inventoryApi, departmentsApi, invoicesApi, assetsApi } from '@/lib/services';
 import AssetRegister from '@/components/AssetRegister';
-import { GrnLinesDialog, KindBadge, UnitInput, withUnit, RequesterField, RequisitionLines, requesterOf, requesterPayload, blankLine } from '@/components/ProcurementItemParts';
+import { GrnLinesDialog, UnitInput, withUnit, RequesterField, requesterOf, requesterPayload } from '@/components/ProcurementItemParts';
 import ChangePassword from '@/components/ChangePassword';
 import { toast } from 'sonner';
 import ReportCenter from '@/components/ReportCenter';
@@ -36,6 +37,8 @@ export default function ProcurementDashboard() {
   const [showModal, setShowModal] = useState(false);
   // making one or several RFQs from a requisition
   const [rfqBuilder, setRfqBuilder] = useState<{ requisitionId?: string } | null>(null);
+  // the requisition being raised or changed (the same form the department heads use)
+  const [reqDialog, setReqDialog] = useState<{ requisition: any | null } | null>(null);
   const [editingItem, setEditingItem] = useState<any>(null);
   const [formData, setFormData] = useState<any>({});
   const [submitting, setSubmitting] = useState(false);
@@ -59,7 +62,7 @@ export default function ProcurementDashboard() {
 
   useEffect(() => {
     suppliersApi.getAll().then(r => setSuppliers(r.data?.suppliers || [])).catch(() => setSuppliers([]));
-    requisitionsApi.getAll().then(r => setRequisitions(r.data?.requisitions || [])).catch(() => setRequisitions([]));
+    requisitionsApi.getAll({ limit: 200 }).then(r => setRequisitions(r.data?.requisitions || [])).catch(() => setRequisitions([]));
     rfqsApi.getAll({ limit: 200 }).then(r => setRfqs(r.data?.rfqs || [])).catch(() => setRfqs([]));
     lposApi.getAll().then(r => setLpos(r.data?.lpos || [])).catch(() => setLpos([]));
     grnsApi.getAll().then(r => setGrns(r.data?.grns || [])).catch(() => setGrns([]));
@@ -141,34 +144,19 @@ export default function ProcurementDashboard() {
     });
   };
 
+  const reloadRequisitions = () => { requisitionsApi.getAll({ limit: 200 }).then(r => setRequisitions(r.data?.requisitions || [])); };
+
   const handleCreate = () => {
     if (tab === 'rfqs') { setRfqBuilder({}); return; }
+    if (tab === 'requisitions') { setReqDialog({ requisition: null }); return; }
     setEditingItem(null);
-    setFormData(tab === 'requisitions' ? { priority: 'MEDIUM', lines: [blankLine()] } : {});
+    setFormData({});
     setShowModal(true);
   };
 
   const handleEdit = (item: any) => {
     setEditingItem(item);
-    if (tab === 'requisitions') {
-      // every line of the requisition, so none is lost when it is saved
-      const assetTypes: any[] = assetOptions?.categories || [];
-      const lines = (item.items || []).map((l: any) => ({
-        key: l.id || Math.random().toString(36).slice(2),
-        item_type: l.item_type || '',
-        inventory_item_id: l.item_type === 'CONSUMABLE' ? (l.inventory_item_id || 'NEW') : '',
-        item_name: l.item_name || '',
-        unit_of_measure: l.unit_of_measure || '',
-        asset_class: l.asset_class || '',
-        service_category: l.service_category || '',
-        asset_new: l.item_type === 'ASSET' && !assetTypes.some(c => c.asset_class === l.asset_class && c.name === (l.asset_category || l.item_name)),
-        description: l.description || '',
-        quantity: String(l.quantity ?? ''),
-        unit_price: l.unit_price != null ? String(l.unit_price) : '',
-        specifications: l.specifications || '',
-      }));
-      setFormData({ id: item.id, priority: item.priority || 'MEDIUM', justification: item.justification || '', requester: requesterOf(item, unitNames), new_unit: item.unit_name || '', lines: lines.length ? lines : [blankLine()] });
-    } else if (tab === 'lpos') {
+    if (tab === 'lpos') {
       setFormData({ ...item, requester: requesterOf(item, unitNames), new_unit: item.unit_name || '' });
     } else {
       setFormData(item);
@@ -185,7 +173,7 @@ export default function ProcurementDashboard() {
             await api.delete(id);
             // Refresh data
             if (tab === 'suppliers') suppliersApi.getAll().then(r => setSuppliers(r.data?.suppliers || []));
-            if (tab === 'requisitions') requisitionsApi.getAll().then(r => setRequisitions(r.data?.requisitions || []));
+            if (tab === 'requisitions') requisitionsApi.getAll({ limit: 200 }).then(r => setRequisitions(r.data?.requisitions || []));
             if (tab === 'rfqs') rfqsApi.getAll({ limit: 200 }).then(r => setRfqs(r.data?.rfqs || []));
             if (tab === 'lpos') lposApi.getAll().then(r => setLpos(r.data?.lpos || []));
             if (tab === 'grns') grnsApi.getAll().then(r => setGrns(r.data?.grns || []));
@@ -214,37 +202,6 @@ export default function ProcurementDashboard() {
           await suppliersApi.create(formData);
         }
         suppliersApi.getAll().then(r => setSuppliers(r.data?.suppliers || []));
-      } else if (tab === 'requisitions') {
-        const lines: any[] = formData.lines || [];
-        if (lines.length === 0) { toast.error('Add at least one item'); setSubmitting(false); return; }
-        if (lines.some(l => !l.item_type)) { toast.error('Say whether each item is a consumable, an asset or a service'); setSubmitting(false); return; }
-        const who = requesterPayload(formData);
-        if (!who.department_id && !who.unit_name) { toast.error('Choose a department, or type the unit that needs the items'); setSubmitting(false); return; }
-        const requisitionData = {
-          ...who,
-          priority: formData.priority || 'MEDIUM',
-          justification: formData.justification,
-          items: lines.map(l => ({
-            item_name: l.item_name,
-            description: l.description,
-            quantity: parseInt(l.quantity),
-            unit_price: parseFloat(l.unit_price),
-            specifications: l.specifications,
-            item_type: l.item_type,
-            unit_of_measure: l.item_type === 'CONSUMABLE' || l.item_type === 'SERVICE' ? (l.unit_of_measure || null) : null,
-            service_category: l.item_type === 'SERVICE' ? (l.service_category || null) : null,
-            inventory_item_id: l.item_type === 'CONSUMABLE' && l.inventory_item_id !== 'NEW' ? l.inventory_item_id : null,
-            asset_class: l.item_type === 'ASSET' ? l.asset_class : null,
-            asset_category: l.item_type === 'ASSET' ? l.item_name : null,
-          })),
-        };
-        if (editingItem) {
-          await requisitionsApi.update(editingItem.id, requisitionData);
-        } else {
-          await requisitionsApi.create(requisitionData);
-        }
-        requisitionsApi.getAll().then(r => setRequisitions(r.data?.requisitions || []));
-        requisitionsApi.units().then(r => setUnitNames(r.data?.units || [])).catch(() => {});
       } else if (tab === 'rfqs') {
         const rfqData = {
           requisition_id: formData.requisition_id,
@@ -317,7 +274,7 @@ export default function ProcurementDashboard() {
       }
       // Refresh data
       if (tab === 'suppliers') suppliersApi.getAll().then(r => setSuppliers(r.data?.suppliers || []));
-      if (tab === 'requisitions') requisitionsApi.getAll().then(r => setRequisitions(r.data?.requisitions || []));
+      if (tab === 'requisitions') requisitionsApi.getAll({ limit: 200 }).then(r => setRequisitions(r.data?.requisitions || []));
     } catch (err: any) {
       toast.error(err?.response?.data?.error || 'Failed to approve');
     }
@@ -327,7 +284,7 @@ export default function ProcurementDashboard() {
     if (!rejectingReqId) return;
     try {
       await requisitionsApi.approve(rejectingReqId, { status: 'REJECTED', rejection_reason: rejectionReason });
-      requisitionsApi.getAll().then(r => setRequisitions(r.data?.requisitions || []));
+      requisitionsApi.getAll({ limit: 200 }).then(r => setRequisitions(r.data?.requisitions || []));
       toast.success('Requisition rejected');
       setShowRejectModal(false);
       setRejectingReqId(null);
@@ -516,91 +473,20 @@ export default function ProcurementDashboard() {
             <div className="space-y-4">
               {requisitions.length === 0 ? <p className="text-stone">No requisitions found</p> :
                 requisitions.map(r => (
-                  <div key={r.id} className="p-4 bg-cream-deep/50 rounded-xl border border-stone/10">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex-1 min-w-0">
-                        <div className="font-semibold text-brand-dark">{r.requisition_no}</div>
-                        <div className="text-sm text-stone mt-0.5">{r.department?.name || r.unit_name} &bull; {r.items?.length || 0} item{r.items?.length !== 1 ? 's' : ''} &bull; KES {r.total_amount?.toLocaleString()}</div>
-                        {r.requester?.email && <div className="text-xs text-stone">Requested by: {r.requester.email}</div>}
-                        <div className="flex items-center gap-2 mt-1.5 flex-wrap">
-                          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${r.status === 'APPROVED' ? 'bg-green-100 text-green-800' : r.status === 'PENDING_APPROVAL' ? 'bg-yellow-100 text-yellow-800' : r.status === 'DRAFT' ? 'bg-gray-100 text-gray-800' : r.status === 'REJECTED' ? 'bg-red-100 text-red-800' : 'bg-stone/20 text-stone'}`}>
-                            {r.status.replace('_', ' ')}
-                          </span>
-                          {r.priority && (
-                            <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${r.priority === 'URGENT' || r.priority === 'HIGH' ? 'bg-red-100 text-red-800' : r.priority === 'MEDIUM' ? 'bg-yellow-100 text-yellow-800' : 'bg-green-100 text-green-800'}`}>
-                              {r.priority}
-                            </span>
-                          )}
-                        </div>
-                        {/* Items List */}
-                        {r.items && r.items.length > 0 && (
-                          <div className="mt-3 bg-white rounded-lg border border-stone/10 overflow-hidden">
-                            <table className="w-full text-xs">
-                              <thead className="bg-stone/5">
-                                <tr>
-                                  <th className="px-3 py-2 text-left text-stone font-medium">Item</th>
-                                  <th className="px-3 py-2 text-right text-stone font-medium">Qty</th>
-                                  <th className="px-3 py-2 text-right text-stone font-medium">Unit Price</th>
-                                  <th className="px-3 py-2 text-right text-stone font-medium">Total</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-stone/5">
-                                {r.items.map((item: any) => (
-                                  <tr key={item.id}>
-                                    <td className="px-3 py-2 font-medium text-brand-dark">{item.item_name} <KindBadge type={item.item_type} />{item.service_category && <span className="text-stone font-normal"> · {item.service_category}</span>}{item.description && <span className="text-stone font-normal"> — {item.description}</span>}</td>
-                                    <td className="px-3 py-2 text-right">{withUnit(item.quantity, item.unit_of_measure)}</td>
-                                    <td className="px-3 py-2 text-right">KES {item.unit_price?.toLocaleString() || '—'}</td>
-                                    <td className="px-3 py-2 text-right font-medium">KES {item.total_price?.toLocaleString() || '—'}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                        {r.justification && (
-                          <div className="mt-2 text-xs text-stone italic">&ldquo;{r.justification}&rdquo;</div>
-                        )}
-                        {rfqs.some(q => q.requisition_id === r.id) && (
-                          <div className="mt-2 text-xs text-stone">RFQs: {rfqs.filter(q => q.requisition_id === r.id).map(q => `${q.rfq_no} (${(q.items || []).length} item${(q.items || []).length === 1 ? '' : 's'})`).join(', ')}</div>
-                        )}
-                        {r.status === 'REJECTED' && r.rejection_reason && (
-                          <div className="mt-2 flex items-start gap-1.5 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
-                            <span className="text-red-500 text-sm mt-0.5">⚠</span>
-                            <div>
-                              <div className="text-xs font-semibold text-red-700">Rejection Reason</div>
-                              <div className="text-xs text-red-600 mt-0.5">{r.rejection_reason}</div>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                      <div className="flex flex-col gap-2 flex-shrink-0">
-                        {(r.status === 'APPROVED' || r.status === 'ORDERED') && (
-                          <button onClick={() => setRfqBuilder({ requisitionId: r.id })} className="px-3 py-1 rounded-lg bg-brand text-cream text-sm font-semibold hover:bg-brand-dark transition">Create RFQs</button>
-                        )}
-                        {r.status === 'DRAFT' && (
-                          <button onClick={() => requisitionsApi.submit(r.id).then(() => requisitionsApi.getAll().then(res => setRequisitions(res.data?.requisitions || [])))} className="px-3 py-1 rounded-lg bg-blue-100 text-blue-800 text-sm hover:bg-blue-200 transition">
-                            Submit
-                          </button>
-                        )}
-                        {r.status === 'PENDING_APPROVAL' && (
-                          <>
-                            <button onClick={() => handleApprove(r.id, requisitionsApi)} className="px-3 py-1 rounded-lg bg-green-100 text-green-800 text-sm hover:bg-green-200 transition">
-                              Approve
-                            </button>
-                            <button onClick={() => { setRejectingReqId(r.id); setRejectionReason(''); setShowRejectModal(true); }} className="px-3 py-1 rounded-lg bg-red-100 text-red-800 text-sm hover:bg-red-200 transition">
-                              Reject
-                            </button>
-                          </>
-                        )}
-                        {r.status === 'DRAFT' && (
-                          <>
-                            <button onClick={() => handleEdit(r)} className="px-3 py-1 rounded-lg bg-blue-100 text-blue-800 text-sm hover:bg-blue-200 transition">Edit</button>
-                            <button onClick={() => handleDelete(r.id, requisitionsApi, 'requisition')} className="px-3 py-1 rounded-lg bg-red-100 text-red-800 text-sm hover:bg-red-200 transition">Delete</button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  <RequisitionCard key={r.id} r={r} actions={(
+                    <>
+                      {(r.status === 'APPROVED' || r.status === 'ORDERED') && (
+                        <button onClick={() => setRfqBuilder({ requisitionId: r.id })} className="px-3 py-1 rounded-lg bg-brand text-cream text-sm font-semibold hover:bg-brand-dark transition">Create RFQs</button>
+                      )}
+                      <DraftActions r={r} onEdit={() => setReqDialog({ requisition: r })} onChanged={reloadRequisitions} />
+                      {r.status === 'PENDING_APPROVAL' && (
+                        <>
+                          <button onClick={() => handleApprove(r.id, requisitionsApi)} className="px-3 py-1 rounded-lg bg-green-100 text-green-800 text-sm hover:bg-green-200 transition">Approve</button>
+                          <button onClick={() => { setRejectingReqId(r.id); setRejectionReason(''); setShowRejectModal(true); }} className="px-3 py-1 rounded-lg bg-red-100 text-red-800 text-sm hover:bg-red-200 transition">Reject</button>
+                        </>
+                      )}
+                    </>
+                  )} />
                 ))
               }
             </div>
@@ -769,6 +655,11 @@ export default function ProcurementDashboard() {
       </main>
       )}
 
+      {reqDialog && (
+        <RequisitionDialog requisition={reqDialog.requisition} departments={departments} unitNames={unitNames} inventory={inventory} units={units} assetOptions={assetOptions}
+          onClose={() => setReqDialog(null)} onSaved={() => { reloadRequisitions(); requisitionsApi.units().then(r => setUnitNames(r.data?.units || [])).catch(() => {}); }} />
+      )}
+
       {rfqBuilder && (
         <RfqBuilder requisitions={requisitions} rfqs={rfqs} suppliers={suppliers} initialRequisitionId={rfqBuilder.requisitionId}
           onClose={() => setRfqBuilder(null)} onCreated={() => { rfqsApi.getAll({ limit: 200 }).then(r => setRfqs(r.data?.rfqs || [])); }} />
@@ -777,7 +668,7 @@ export default function ProcurementDashboard() {
       {/* Create/Edit Modal */}
       {showModal && (
         <div className="fixed inset-0 bg-brand-dark/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 py-10">
-          <div className={`bg-white rounded-3xl p-8 w-full ${tab === 'requisitions' ? 'max-w-3xl' : 'max-w-2xl'} shadow-2xl max-h-[90vh] flex flex-col`}>
+          <div className={`bg-white rounded-3xl p-8 w-full max-w-2xl shadow-2xl max-h-[90vh] flex flex-col`}>
             <h2 className="font-display text-xl text-brand-dark mb-4">{editingItem ? 'Edit' : 'Create'} {tab === 'inventory' ? 'Inventory Item' : tab === 'rfqs' ? 'RFQ' : tab === 'lpos' ? 'LPO' : tab === 'grns' ? 'GRN' : tab.slice(0, -1)}</h2>
             <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto space-y-4">
               {tab === 'suppliers' && (
@@ -802,25 +693,6 @@ export default function ProcurementDashboard() {
                   <div>
                     <label className="block text-sm font-semibold text-brand-dark mb-1.5">Category</label>
                     <input name="category" value={formData.category || ''} onChange={(e) => setFormData({...formData, category: e.target.value})} className="w-full px-4 py-3 rounded-xl border border-stone/25 bg-white focus:outline-none focus:border-brand transition text-sm" />
-                  </div>
-                </>
-              )}
-              {tab === 'requisitions' && (
-                <>
-                  <RequesterField form={formData} set={(patch) => setFormData((f: any) => ({ ...f, ...patch }))} departments={departments} unitNames={unitNames} />
-                  <RequisitionLines lines={formData.lines || []} setLines={(l) => setFormData((f: any) => ({ ...f, lines: l }))} inventory={inventory} units={units} assetOptions={assetOptions} />
-                  <div>
-                    <label className="block text-sm font-semibold text-brand-dark mb-1.5">Priority</label>
-                    <select name="priority" value={formData.priority || 'MEDIUM'} onChange={(e) => setFormData({...formData, priority: e.target.value})} className="w-full px-4 py-3 rounded-xl border border-stone/25 bg-white focus:outline-none focus:border-brand transition text-sm">
-                      <option value="LOW">Low</option>
-                      <option value="MEDIUM">Medium</option>
-                      <option value="HIGH">High</option>
-                      <option value="URGENT">Urgent</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm font-semibold text-brand-dark mb-1.5">Justification</label>
-                    <textarea name="justification" value={formData.justification || ''} onChange={(e) => setFormData({...formData, justification: e.target.value})} className="w-full px-4 py-3 rounded-xl border border-stone/25 bg-white focus:outline-none focus:border-brand transition text-sm" rows={2} />
                   </div>
                 </>
               )}
